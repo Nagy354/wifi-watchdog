@@ -24,52 +24,97 @@ function Write-Log($msg) {
     }
 }
 
-function Get-Dongle {
-    Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
-        Where-Object { $_.InstanceId -like "$DevicePrefix*" } | Select-Object -First 1
-}
-
-function Get-DongleAdapter {
-    Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue |
-        Where-Object { $_.PnPDeviceID -like "$DevicePrefix*" } | Select-Object -First 1
-}
-
-function Test-Ping($target) {
-    try { return [bool](Test-Connection -ComputerName $target -Count 1 -Quiet -ErrorAction Stop) }
-    catch { return $false }
-}
-
+# One full health check. Runs in its own runspace (see Invoke-WithTimeout), so it
+# has to be self-contained: it gets the device prefix and ping targets as arguments.
 # Returns $null if everything is fine, otherwise the reason it looks broken.
 # 'isp' means the dongle reaches the router but the internet is down: restarting won't help.
-function Get-Problem {
-    $dev = Get-Dongle
+$CheckScript = {
+    param($DevicePrefix, $PingTargets)
+    function Test-Ping($target) {
+        try {
+            $p = New-Object System.Net.NetworkInformation.Ping
+            $r = $p.Send($target, 1500)
+            $p.Dispose()
+            return $r.Status -eq 'Success'
+        } catch { return $false }
+    }
+    $dev = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
+        Where-Object { $_.InstanceId -like "$DevicePrefix*" } | Select-Object -First 1
     if (-not $dev) { return 'adapter missing' }
     if ($dev.Status -ne 'OK') { return "adapter status $($dev.Status)" }
 
-    $na = Get-DongleAdapter
+    $na = Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue |
+        Where-Object { $_.PnPDeviceID -like "$DevicePrefix*" } | Select-Object -First 1
     if (-not $na) { return 'no network adapter' }
     if ($na.Status -ne 'Up') { return "Wi-Fi $($na.Status)" }
 
     foreach ($t in $PingTargets) { if (Test-Ping $t) { return $null } }
 
-    $gw = (Get-NetIPConfiguration -InterfaceIndex $na.ifIndex -ErrorAction SilentlyContinue).IPv4DefaultGateway.NextHop
+    $gw = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -InterfaceIndex $na.ifIndex -ErrorAction SilentlyContinue |
+        Select-Object -First 1).NextHop
     if ($gw -and (Test-Ping $gw)) { return 'isp' }
     return 'no connection'
 }
 
+# Runs a script block in its own runspace with a time limit, so one hung Windows
+# call can never freeze the watchdog. Returns $TimedOut when the limit is hit.
+$TimedOut = '__timed_out__'
+function Invoke-WithTimeout([scriptblock]$Block, [object[]]$Arguments = @(), [int]$Seconds = 30) {
+    $ps = [PowerShell]::Create()
+    $null = $ps.AddScript($Block.ToString())
+    foreach ($a in $Arguments) { $null = $ps.AddArgument($a) }
+    $h = $ps.BeginInvoke()
+    if ($h.AsyncWaitHandle.WaitOne($Seconds * 1000)) {
+        try { $out = $ps.EndInvoke($h) | Select-Object -Last 1 } catch { $out = 'check failed' }
+        $ps.Dispose()
+        return $out
+    }
+    # Stop() can itself block on a hung native call, so don't wait for it
+    $null = $ps.BeginStop($null, $null)
+    return $TimedOut
+}
+
+function Get-Problem {
+    $r = Invoke-WithTimeout $CheckScript @($DevicePrefix, $PingTargets)
+    if ($r -eq $TimedOut) { return 'check timed out' }
+    return $r
+}
+
+function Get-DongleId {
+    $r = Invoke-WithTimeout {
+        param($DevicePrefix)
+        (Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
+            Where-Object { $_.InstanceId -like "$DevicePrefix*" } | Select-Object -First 1).InstanceId
+    } @($DevicePrefix)
+    if ($r -eq $TimedOut) { return $null }
+    return $r
+}
+
+# Runs pnputil but gives up after $Seconds so a stuck driver can't freeze the watchdog
+function Invoke-Pnputil([string]$Arguments, [int]$Seconds = 30) {
+    $p = Start-Process -FilePath 'pnputil.exe' -ArgumentList $Arguments -WindowStyle Hidden -PassThru
+    if (-not $p.WaitForExit($Seconds * 1000)) {
+        try { $p.Kill() } catch {}
+        Write-Log "pnputil $Arguments did not finish in $Seconds s"
+    }
+}
+
 function Restart-Dongle($reason) {
-    $dev = Get-Dongle
-    if (-not $dev) {
+    $id = Get-DongleId
+    if (-not $id) {
         Write-Log "Restart ($reason): adapter not found, rescanning devices"
-        pnputil /scan-devices | Out-Null
+        Invoke-Pnputil '/scan-devices'
         return
     }
-    Write-Log "Restart ($reason): disabling $($dev.InstanceId)"
-    pnputil /disable-device "$($dev.InstanceId)" | Out-Null
+    Write-Log "Restart ($reason): disabling $id"
+    Invoke-Pnputil "/disable-device `"$id`""
     Start-Sleep -Seconds 3
-    pnputil /enable-device "$($dev.InstanceId)" | Out-Null
+    Invoke-Pnputil "/enable-device `"$id`""
     Write-Log 'Restart: enabled again'
 }
+
+# The tests load the functions above without starting the loop
+if ($env:WIFIWATCHDOG_TEST) { return }
 
 Write-Log 'Watchdog started'
 Start-Sleep -Seconds 60   # give Windows time to connect after boot
@@ -97,6 +142,7 @@ while ($true) {
             Start-Sleep -Seconds $GraceAfter
             $after = Get-Problem
             if ($after -and $after -ne 'isp') {
+                Write-Log "After restart: $after"
                 $wait = $Backoff[[Math]::Min($failedRestarts, $Backoff.Count - 1)]
                 $failedRestarts++
                 Write-Log "Still not working after restart #$failedRestarts - waiting $wait s before trying again"

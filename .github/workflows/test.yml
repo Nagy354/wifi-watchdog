@@ -1,0 +1,14 @@
+name: Test on Windows
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test with Windows PowerShell 5.1 (what the scheduled task uses)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\test.ps1

@@ -17,9 +17,16 @@ If a problem lasts 30 seconds, it disables and re-enables the adapter (`pnputil`
 - **Ignores ISP outages:** if the router answers but the internet is down, restarting the adapter wouldn't help, so it doesn't.
 - **Backs off:** if a restart doesn't fix it, it waits 1, then 3, then 10 minutes before trying again.
 - **Waits after boot:** the first check is a minute after startup, so Windows has time to connect.
-- **Keeps the adapter awake:** the regular connectivity pings stop the adapter from going fully idle, which is when cheap adapters tend to fall asleep and not wake up. Since installing it, the adapter hasn't dropped once.
+- **Keeps the adapter awake:** the regular connectivity pings stop the adapter from going fully idle, which is when cheap adapters tend to fall asleep and not wake up.
+- **Can't be frozen by a stuck driver:** every Windows call has a time limit, so one hung check doesn't stop the next one.
 
 Everything is logged to `C:\ProgramData\WifiWatchdog\watchdog.log`.
+
+## Does it work?
+
+The log from its first days on my PC (7–11 December 2026) shows six drops, one on the 8th and five on the 11th. Each time the watchdog restarted the adapter and the connection was back in about a minute, once in the middle of a video call.
+
+The script is also tested on Windows by GitHub Actions on every push (`tests/test.ps1`): syntax, the time limits, and detecting a missing adapter.
 
 ## Install
 
