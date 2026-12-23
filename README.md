@@ -2,7 +2,7 @@
 
 Keeps a flaky USB Wi-Fi adapter alive on Windows. It runs in the background, checks the adapter every 10 seconds, and restarts it automatically when it dies, so you don't have to run a restart script by hand.
 
-Built December 2026 for a tiny TP-Link USB adapter that kept dropping out, usually while the PC sat idle with the monitor off.
+I built it in December 2026 for a tiny TP-Link USB adapter that kept dropping out, usually while the PC sat idle with the monitor off.
 
 ## What it does
 
@@ -24,13 +24,15 @@ Everything is logged to `C:\ProgramData\WifiWatchdog\watchdog.log`.
 
 ## Does it work?
 
+![Drawn like a chart recorder: the Wi-Fi drops, the watchdog restarts the adapter at 12:44:06, and it is back online at 12:45:14](docs/8-december.jpg)
+
 The log from its first days on my PC (7–11 December 2026) shows six drops, one on the 8th and five on the 11th. Each time the watchdog restarted the adapter and the connection was back in about a minute, once in the middle of a video call.
 
 The script is also tested on Windows by GitHub Actions on every push (`tests/test.ps1`): syntax, the time limits, and detecting a missing adapter.
 
 ## Install
 
-1. Download this repo (Code → Download ZIP) and unzip it.
+1. Download this repo (Code, then Download ZIP) and unzip it.
 2. **Using a different adapter?** Set your adapter's ID first (below).
 3. Double-click **Install.bat** and accept the admin prompt.
 
@@ -42,7 +44,7 @@ It's registered as a scheduled task that runs as SYSTEM at startup, hidden, and 
 
 The script is set up for a TP-Link adapter (`USB\VID_2357&PID_011E`). To use another one:
 
-1. Open **Device Manager → Network adapters**, right-click your Wi-Fi adapter → **Properties → Details**.
+1. Open **Device Manager > Network adapters**, right-click your Wi-Fi adapter and open **Properties > Details**.
 2. Pick **Device instance path**. It looks like `USB\VID_XXXX&PID_YYYY\...`
 3. In `WifiWatchdog.ps1`, set `$DevicePrefix` to the `USB\VID_XXXX&PID_YYYY` part.
 
@@ -52,8 +54,8 @@ The other settings (check interval, thresholds, backoff, ping targets) are at th
 
 These stop Windows from putting the adapter to sleep in the first place:
 
-- **Device Manager →** your adapter **→ Properties → Power Management:** untick *Allow the computer to turn off this device to save power*.
-- **Power Options → Advanced settings:** *Wireless Adapter Settings → Power Saving Mode* → **Maximum Performance**, and *USB settings → USB selective suspend* → **Disabled**.
+- In Device Manager, open your adapter's **Properties > Power Management** and untick *Allow the computer to turn off this device to save power*.
+- In **Power Options > Advanced settings**, set *Wireless Adapter Settings > Power Saving Mode* to **Maximum Performance** and *USB settings > USB selective suspend* to **Disabled**.
 
 ## Notes
 
